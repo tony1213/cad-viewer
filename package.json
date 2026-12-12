@@ -1,0 +1,27 @@
+{
+  "name": "cad-viewer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "手机上查看 STEP / IGES / FBX / URDF 等 3D 模型（网页版 + 安卓 App，文件只在本机解析，不上传）",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "start": "vite build && vite preview --open",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json"
+  },
+  "dependencies": {
+    "occt-import-js": "0.0.23",
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.9.18"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.1"
+  }
+}

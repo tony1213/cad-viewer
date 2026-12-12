@@ -1,0 +1,27 @@
+node_modules/
+dist/
+*.log
+*.tsbuildinfo
+.DS_Store
+
+# models stay local (often proprietary, and large)
+*.[sS][tT][eE][pP]
+*.[sS][tT][pP]
+*.[iI][gG][eE][sS]
+*.[iI][gG][sS]
+*.[bB][rR][eE][pP]
+*.[bB][rR][pP]
+*.[fF][bB][xX]
+*.[gG][lL][bB]
+*.[gG][lL][tT][fF]
+*.[sS][tT][lL]
+*.[pP][lL][yY]
+*.[oO][bB][jJ]
+*.[dD][aA][eE]
+*.[zZ][iI][pP]
+
+# Android signing keys never enter the repository
+*.jks
+*.keystore
+*.p12
+*.pem

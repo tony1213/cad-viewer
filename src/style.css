@@ -1,0 +1,829 @@
+:root {
+  --bg: #f3f5f8;
+  --panel: #ffffff;
+  --panel-2: #f7f8fa;
+  --border: #dde1e7;
+  --border-strong: #c5cbd4;
+  --text: #1d2330;
+  --text-2: #5b6474;
+  --text-3: #8a93a3;
+  --accent: #2f6fec;
+  --accent-soft: #e6eefe;
+  --accent-text: #1f56c4;
+  --danger: #d6453d;
+  --row-selected: #dde8fd;
+  --viewport-top: #fdfdfe;
+  --viewport-bottom: #dfe5ee;
+  --gizmo-neg: #ffffffcc;
+  --shadow: 0 6px 24px rgba(20, 30, 50, 0.16), 0 1px 3px rgba(20, 30, 50, 0.08);
+  --radius: 10px;
+  --tap: 44px;
+  --font: system-ui, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Noto Sans SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei', sans-serif;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 var(--font);
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  /* no double-tap zoom delay on buttons; the 3D view handles its own gestures */
+  touch-action: manipulation;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.muted {
+  color: var(--text-3);
+}
+
+svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+/* ---------- layout ---------- */
+
+#app {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  /* minmax(0, …): long part names must not widen the page */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: 'top' 'view' 'sheet' 'tabs';
+}
+
+#topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: calc(48px + var(--safe-top));
+  padding: var(--safe-top) calc(4px + var(--safe-right)) 0 calc(4px + var(--safe-left));
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  z-index: 5;
+}
+
+#topbar .title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+#viewport {
+  grid-area: view;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--viewport-top) 0%, var(--viewport-bottom) 100%);
+}
+
+#viewport canvas {
+  display: block;
+  touch-action: none;
+}
+
+.no-model [data-needs-model] {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* ---------- buttons ---------- */
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.icon-btn svg {
+  width: 22px;
+  height: 22px;
+}
+
+.icon-btn:active {
+  background: var(--accent-soft);
+}
+
+.btn {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.btn:active {
+  background: var(--panel-2);
+}
+
+.btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.btn.big {
+  min-height: 50px;
+  padding: 0 32px;
+  font-size: 17px;
+  font-weight: 600;
+  border-radius: 25px;
+}
+
+.btn.link {
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+}
+
+.btn.toggle.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* ---------- empty state ---------- */
+
+.empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+
+.empty-state h1 {
+  margin: 6px 0 0;
+  font-size: 21px;
+}
+
+.empty-state p {
+  margin: 0 0 12px;
+  color: var(--text-2);
+}
+
+/* ---------- 3D overlays ---------- */
+
+.label-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.axis-gizmo {
+  position: absolute;
+  left: calc(6px + var(--safe-left));
+  bottom: 6px;
+  width: 76px;
+  height: 76px;
+  overflow: visible;
+}
+
+.no-model .axis-gizmo {
+  display: none;
+}
+
+.axis-gizmo text {
+  font: 600 10px var(--font);
+  fill: #fff;
+  stroke: none;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+.selection-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 2px 12px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: var(--shadow);
+  z-index: 3;
+}
+
+.selection-bar .sel-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.selection-bar .sel-actions {
+  display: flex;
+  flex: none;
+}
+
+.selection-bar .icon-btn {
+  width: 40px;
+  height: 40px;
+}
+
+/* ---------- loading ---------- */
+
+.loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(243, 245, 248, 0.6);
+  z-index: 4;
+}
+
+.loading-card {
+  width: min(420px, 100%);
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.loading-file {
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.loading-stage {
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.progress {
+  position: relative;
+  height: 6px;
+  margin: 14px 0 12px;
+  border-radius: 3px;
+  background: #e5e9f0;
+  overflow: hidden;
+}
+
+/* Updated from JS a few times per second. Deliberately no CSS animation: with software
+   compositing a per-frame animation steals enough CPU to make the WASM parse ~2.5× slower. */
+.progress-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.loading-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* ---------- bottom sheet ---------- */
+
+.sheet {
+  grid-area: sheet;
+  display: flex;
+  flex-direction: column;
+  height: 44dvh;
+  min-height: 0;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -4px 16px rgba(20, 30, 50, 0.08);
+  z-index: 4;
+}
+
+.sheet[data-size='full'] {
+  height: 78dvh;
+}
+
+.sheet-grip {
+  display: grid;
+  place-items: center;
+  height: 18px;
+  flex: none;
+  touch-action: none;
+  cursor: ns-resize;
+}
+
+.sheet-grip span {
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 0 4px 0 16px;
+  touch-action: none;
+}
+
+.sheet-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 17px;
+}
+
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px calc(12px + var(--safe-bottom));
+}
+
+.pane h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.pane-tools {
+  position: sticky;
+  top: 0;
+  display: flex;
+  gap: 8px;
+  padding: 4px 0 8px;
+  background: var(--panel);
+  z-index: 1;
+}
+
+.pane-tools input[type='search'] {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.view-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 4px 0 14px;
+}
+
+.view-grid .wide {
+  grid-column: span 2;
+}
+
+.form-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--border);
+}
+
+.form-row select {
+  height: 38px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  text-align: left;
+  font-size: 16px;
+}
+
+.menu button svg {
+  width: 22px;
+  height: 22px;
+  color: var(--text-2);
+}
+
+.about {
+  margin-top: 16px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* ---------- tree ---------- */
+
+.tree {
+  user-select: none;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--tap);
+  border-radius: 8px;
+}
+
+.tree-row.selected {
+  background: var(--row-selected);
+}
+
+.tree-row .caret {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: var(--tap);
+  flex: none;
+  color: var(--text-3);
+}
+
+.tree-row .caret svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.12s;
+}
+
+.tree-row.expanded .caret svg {
+  transform: rotate(90deg);
+}
+
+.tree-row .caret.empty svg {
+  visibility: hidden;
+}
+
+.tree-row .eye {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: var(--tap);
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+}
+
+.tree-row .eye svg {
+  width: 20px;
+  height: 20px;
+}
+
+.tree-row .kind {
+  width: 18px;
+  height: 18px;
+  color: var(--text-3);
+}
+
+.tree-row .name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-row .badge {
+  flex: none;
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+.tree-row.is-hidden .name,
+.tree-row.ancestor-hidden .name {
+  color: var(--text-3);
+}
+
+.tree-row.transparent .name {
+  font-style: italic;
+}
+
+.tree-children.collapsed {
+  display: none;
+}
+
+.tree mark {
+  background: #ffe58a;
+  color: inherit;
+  border-radius: 2px;
+}
+
+/* ---------- info ---------- */
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 0;
+}
+
+dt {
+  color: var(--text-3);
+}
+
+dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.info-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.notice {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff6e5;
+  color: #7a5200;
+  font-size: 14px;
+}
+
+/* ---------- tab bar ---------- */
+
+.tabbar {
+  grid-area: tabs;
+  display: flex;
+  padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  z-index: 5;
+}
+
+.tabbar button {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.tabbar button svg {
+  width: 24px;
+  height: 24px;
+}
+
+.tabbar button.active {
+  color: var(--accent);
+}
+
+/* ---------- toast & dialog ---------- */
+
+/* a snackbar at the bottom of the 3D view: above the tab bar or the open panel, away from the selection bar */
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 6px 4px 6px 14px;
+  border-radius: 12px;
+  background: #3b1f1f;
+  color: #fff;
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  z-index: 20;
+}
+
+.toast.info {
+  background: #1d2330;
+}
+
+.toast .icon-btn {
+  width: 36px;
+  height: 36px;
+  color: #fff;
+  flex: none;
+}
+
+.toast .btn {
+  min-height: 34px;
+  border-color: rgba(255, 255, 255, 0.5);
+  background: transparent;
+  color: #fff;
+  flex: none;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(20, 25, 35, 0.45);
+  z-index: 30;
+}
+
+.dialog {
+  width: min(440px, 100%);
+  max-height: 90dvh;
+  overflow: auto;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.dialog h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+}
+
+.dialog p {
+  margin: 0 0 10px;
+  color: var(--text-2);
+}
+
+.dialog input[type='url'],
+.dialog input[type='text'] {
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.dialog .error {
+  margin-top: 8px;
+  color: var(--danger);
+  font-size: 14px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.help-list {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-2);
+}
+
+.help-list li {
+  margin-bottom: 6px;
+}
+
+/* ---------- landscape phones: the sheet docks on the right ---------- */
+
+@media (orientation: landscape) and (max-height: 600px) {
+  #app {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'top top' 'view sheet' 'tabs tabs';
+  }
+
+  #topbar {
+    min-height: calc(42px + var(--safe-top));
+  }
+
+  .sheet,
+  .sheet[data-size='full'] {
+    width: min(380px, 48vw);
+    height: auto;
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
+
+  .sheet-grip {
+    display: none;
+  }
+
+  .tabbar button {
+    flex-direction: row;
+    gap: 6px;
+    min-height: 44px;
+    font-size: 13px;
+  }
+}
+
+/* ---------- wide screens (tablets, desktop) ---------- */
+
+@media (min-width: 900px) and (min-height: 601px) {
+  #app {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'top top' 'view sheet' 'tabs tabs';
+  }
+
+  .sheet,
+  .sheet[data-size='full'] {
+    width: 380px;
+    height: auto;
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
+
+  .sheet-grip {
+    display: none;
+  }
+
+  .tabbar {
+    justify-content: center;
+  }
+
+  .tabbar button {
+    flex: 0 0 120px;
+  }
+}

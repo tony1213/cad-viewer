@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="手机上查看 STEP / IGES 等 3D 模型。文件只在本机解析，不会上传。" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <title>模型查看器</title>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <div id="app" class="no-model">
+      <header id="topbar">
+        <button class="icon-btn" data-action="open" data-icon="open" aria-label="打开文件"></button>
+        <div id="title" class="title">模型查看器</div>
+        <button class="icon-btn" data-action="fit" data-icon="fit" aria-label="显示全部" data-needs-model></button>
+      </header>
+
+      <main id="viewport">
+        <div id="empty-state" class="empty-state">
+          <img src="./icon.svg" alt="" width="72" height="72" />
+          <h1>在手机上看 3D 模型</h1>
+          <p>支持 <span id="supported-formats">STEP、IGES、BREP</span>。<br />文件只在本机解析，不会上传。</p>
+          <button class="btn primary big" data-action="open">打开文件</button>
+          <button class="btn link" data-action="open-url">打开网络链接</button>
+        </div>
+
+        <div id="selection-bar" class="selection-bar" hidden>
+          <div class="sel-name" id="selection-name"></div>
+          <div class="sel-actions">
+            <button class="icon-btn" data-sel="focus" data-icon="focus" aria-label="缩放至"></button>
+            <button class="icon-btn" data-sel="hide" data-icon="eyeOff" aria-label="隐藏"></button>
+            <button class="icon-btn" data-sel="isolate" data-icon="isolate" aria-label="仅显示"></button>
+            <button class="icon-btn" data-sel="transparent" data-icon="transparent" aria-label="透明"></button>
+            <button class="icon-btn" data-sel="info" data-icon="info" aria-label="详细信息"></button>
+            <button class="icon-btn" data-sel="close" data-icon="close" aria-label="取消选择"></button>
+          </div>
+        </div>
+
+        <div id="toast" class="toast" hidden role="status">
+          <span id="toast-text"></span>
+          <button class="btn" id="toast-action" hidden></button>
+          <button class="icon-btn" data-action="close-toast" data-icon="close" aria-label="关闭"></button>
+        </div>
+
+        <div id="loading" class="loading" hidden>
+          <div class="loading-card">
+            <div class="loading-file" id="loading-file"></div>
+            <div class="loading-stage" id="loading-stage"></div>
+            <div class="progress"><div class="progress-bar"></div></div>
+            <div class="loading-foot">
+              <span id="loading-time" class="muted"></span>
+              <button class="btn" data-action="cancel-load">取消</button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <section id="sheet" class="sheet" hidden>
+        <div class="sheet-grip" id="sheet-grip" aria-hidden="true"><span></span></div>
+        <div class="sheet-head">
+          <h2 id="sheet-title"></h2>
+          <button class="icon-btn" data-action="close-sheet" data-icon="close" aria-label="关闭"></button>
+        </div>
+        <div class="sheet-body">
+          <div class="pane" data-pane="parts" hidden>
+            <div class="pane-tools">
+              <input id="tree-search" type="search" placeholder="搜索零件" enterkeyhint="search" />
+              <button class="btn" data-action="show-all">全部显示</button>
+            </div>
+            <div id="tree" class="tree" role="tree"></div>
+          </div>
+
+          <div class="pane" data-pane="view" hidden>
+            <div class="view-grid">
+              <button class="btn" data-view="front">前</button>
+              <button class="btn" data-view="back">后</button>
+              <button class="btn" data-view="left">左</button>
+              <button class="btn" data-view="right">右</button>
+              <button class="btn" data-view="top">上</button>
+              <button class="btn" data-view="bottom">下</button>
+              <button class="btn wide" data-view="iso">等轴测</button>
+              <button class="btn" data-action="fit">显示全部</button>
+            </div>
+            <div class="form-row">
+              <label for="display-mode">显示</label>
+              <select id="display-mode">
+                <option value="shaded-edges">着色 + 边线</option>
+                <option value="shaded">仅着色</option>
+                <option value="edges">仅边线</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="up-axis">朝上的轴</label>
+              <select id="up-axis">
+                <option value="+Y">+Y</option>
+                <option value="-Y">-Y</option>
+                <option value="+Z">+Z</option>
+                <option value="-Z">-Z</option>
+                <option value="+X">+X</option>
+                <option value="-X">-X</option>
+              </select>
+            </div>
+            <div class="toggle-row">
+              <button class="btn toggle" data-action="projection">正交投影</button>
+              <button class="btn toggle" data-action="xray">X 光（看内部）</button>
+              <button class="btn toggle" data-action="color-by-part">按零件着色</button>
+            </div>
+          </div>
+
+          <div class="pane" data-pane="info" hidden>
+            <h3>选中的零件</h3>
+            <div id="selection-info"></div>
+            <h3>模型</h3>
+            <div id="model-info"></div>
+          </div>
+
+          <div class="pane" data-pane="more" hidden>
+            <div class="menu">
+              <button data-action="open" data-icon="open">打开文件</button>
+              <button data-action="open-url" data-icon="link">打开网络链接</button>
+              <button data-action="help" data-icon="help">使用说明</button>
+            </div>
+            <div class="about muted" id="about"></div>
+          </div>
+        </div>
+      </section>
+
+      <nav id="tabbar" class="tabbar">
+        <button data-tab="parts" data-icon="parts" data-needs-model><span>零件</span></button>
+        <button data-tab="view" data-icon="view" data-needs-model><span>视图</span></button>
+        <button data-tab="info" data-icon="info" data-needs-model><span>信息</span></button>
+        <button data-tab="more" data-icon="more"><span>更多</span></button>
+      </nav>
+
+      <div id="dialog" class="dialog-backdrop" hidden>
+        <form id="dialog-form" class="dialog">
+          <h2 id="dialog-title"></h2>
+          <div id="dialog-body"></div>
+          <div class="dialog-actions" id="dialog-actions"></div>
+        </form>
+      </div>
+
+      <input id="file-input" type="file" hidden />
+    </div>
+  </body>
+</html>

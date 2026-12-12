@@ -1,0 +1,107 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A phone-first viewer for 3D model files: STEP / IGES / BREP now, then FBX, plain meshes (STL, OBJ, PLY, DAE, glTF) and URDF robots. It is built with Vite, TypeScript, three.js and occt-import-js (OpenCascade compiled to WebAssembly).
+- It ships as a web page (GitHub Pages, installable as a PWA, works offline after the first visit). An Android APK (Capacitor) will follow, so that files from WeChat / QQ can be opened with 「用其他应用打开」.
+- **Files never leave the phone:** they are parsed on the device and never uploaded. Models are usually proprietary.
+- All user-facing text is Chinese: UI, toasts, dialogs, the README, and `Error` messages. `App.showError` shows those as toasts, even when they are thrown in a worker or in `src/core`. Code comments and identifiers are English.
+- The desktop viewers stay separate and unchanged: `~/work/step_viewer`, `~/work/fbx_viewer`, `~/work/urdf-viewer`. This app copies their DOM-free code (see below) and has its own touch UI.
+
+## Commands
+
+```bash
+npm run dev                                 # Vite dev server on http://127.0.0.1:5300
+npm start                                   # vite build (no typecheck) + vite preview on 127.0.0.1:5300
+npm test                                    # vitest run; real-file tests are skipped unless the env vars below are set
+npx vitest run tests/budget.test.ts         # a single test file
+npm run typecheck                           # tsc on tsconfig.json (src, DOM) and tsconfig.node.json (tests + src/core, no DOM)
+npm run build                               # typecheck + vite build → dist/ (with the service worker)
+STEP_SAMPLE=/path/model.STEP npm test       # acceptance on a real file (see Tests)
+STEP_SAMPLE_LARGE=/path/big.STEP npm test   # part-by-part import of a file too big for one pass (takes minutes)
+```
+
+- **Toolchain:** TypeScript v7 (native `tsc`); vitest 5 needs Node ≥ 22.12, and CI uses Node 24.
+  - There is no linter, so `npm run typecheck` is the static check. Vitest does not type-check.
+  - The tsconfigs are strict, with `noUnusedLocals`, `noUnusedParameters` and `verbatimModuleSyntax` (type-only imports need `import type`).
+- **Model files stay out of the repo:** model extensions, `*.zip`, and signing keys (`*.p12`, `*.jks`, `*.keystore`, `*.pem`) are gitignored. Samples live outside the repo and are usually proprietary. Never commit the internal robots (a09 / a11 under `hotel-sim/artifacts`).
+- **Sample routes (dev and preview only):** `GET /__sample__/step|large|fbx|urdf` streams the file named by `STEP_SAMPLE`, `STEP_SAMPLE_LARGE`, `FBX_SAMPLE` or `URDF_SAMPLE` (`samplePlugin` in `vite.config.ts`). Open one with `?model=/__sample__/step&name=x.step`. Nothing of this reaches `dist/`.
+
+**URL parameters** (handled in `src/main.ts` and `src/platform/device.ts`):
+- `?model=<url>&name=<file>` downloads and opens a model; this is also the share link (`src/remote.ts`, copied from step_viewer).
+- `?debug` exposes `window.cadViewer` (the App) and `window.cadViewerPick(x, y)` for browser automation.
+- `?split=1` / `?split=0` forces / forbids reading STEP files part by part.
+- `?mobile=1|0` and `?mem=<GB>` override what the browser reports, to try phone budgets on a desktop.
+
+**Checking the phone UI in headless Chrome:**
+- `npm run build`, then `vite preview` (port 5300, with the sample variables set if needed).
+- Over CDP: `Emulation.setDeviceMetricsOverride` (e.g. 412×915, `mobile: true`), `Emulation.setTouchEmulationEnabled`, and a mobile user agent with `userAgentMetadata.mobile = true` (that is what `browserDevice` reads).
+- Send real input with `Input.dispatchTouchEvent` (tap, drag, two-finger pinch, long press ≥ 550 ms), then read `window.cadViewer` (`model`, `viewer.camera`, `viewer.controls.target`, `bvhReady`).
+- Hand local files to `#file-input` with `DOM.setFileInputFiles`.
+- Do not enable the `Debugger` domain: WASM then runs about 5× slower.
+
+**On a real phone:** connect it over USB, run `adb reverse tcp:5300 tcp:5300`, and open `http://localhost:5300/?debug` in the phone's Chrome. `adb forward tcp:9222 localabstract:chrome_devtools_remote` gives CDP access to the phone's tabs.
+
+## Deployment
+
+Planned: repository `tony1213/cad-viewer`, site https://tony1213.github.io/cad-viewer/. `.github/workflows/deploy.yml` (from step_viewer) runs `npm ci`, `npm test` and `npm run build`, then deploys `dist/` to GitHub Pages; pushing to `main` publishes the site.
+- **Ask the user before creating the GitHub repository, pushing, or uploading secrets** (`gh secret set`, for the APK signing key; remind them to back the key up).
+- **Keep every URL relative.** `base: './'` lets one build run at `/`, under `/cad-viewer/` and inside the Android app. Workers: `new URL('./x.worker.ts', import.meta.url)`; the WASM file: a `?url` import.
+- The service worker (`vite-plugin-pwa`, `src/pwa.ts`) precaches the app and the 7.6 MB WASM. It is not registered on the dev server or inside the Android app. A new version shows a 「有新版本可用」 toast; it never reloads by itself.
+
+## Code copied from the desktop viewers
+
+The DOM-free code is copied, not shared. When a desktop viewer fixes a bug in one of these files, port the fix by hand and update the commit here.
+
+| Here | Source | Notes |
+|---|---|---|
+| `src/core/step/*` (except `adapt.ts`), `src/worker/mesh.worker.ts`, `src/viewer/picking.ts`, `src/remote.ts`, `tsconfig*.json`, `.github/workflows/deploy.yml`, `tests/{edges,geom,pipeline,step-structure,step-split,sample,remote}.test.ts` | step_viewer@fb2f70f | import paths adjusted to `core/step/`; `remote.ts` messages say 「打开文件」 instead of drag and drop |
+| `src/worker/occt.worker.ts`, `src/loader.ts`, `src/viewer/model.ts`, `src/ui/tree.ts`, `src/ui/info-panel.ts` | step_viewer@fb2f70f | rewritten: budget-driven thresholds, unified scene format, touch UI |
+| `src/viewer/viewer.ts`, `orbit.ts`, `gizmo.ts`, `tests/orbit.test.ts` | fbx_viewer@3d3de73 | unchanged (the superset of step_viewer's, with `markMoving`) |
+| FBX core and workers (milestone M3) | fbx_viewer@3d3de73 | not copied yet |
+| URDF parser, STL / OBJ / DAE readers (milestone M4) | urdf-viewer@bac4477 `RobotViewer.jsx` | to be ported to TS; XML via a worker-safe parser instead of DOMParser |
+
+## Architecture
+
+### Load pipeline
+
+1. **`src/main.ts` (`App`)** takes a file from the picker, drag and drop, or a link (`?model=`, 打开网络链接).
+   - `detectFormat` (`src/formats.ts`) goes by extension, then by the first bytes: Android pickers and WeChat often hand over files with a wrong or missing extension. The file input has no `accept` filter for the same reason. `assertAvailable` refuses formats whose importer is not in the build yet.
+   - `budgetFor` (`src/core/budget.ts`) turns the device (`browserDevice`) and file size into thresholds; `memoryWarning` asks for confirmation before a load that will probably run out of memory.
+   - Every load gets a number (`loadSeq`). 取消 or a newer load aborts the download and terminates the worker; a stale load must not touch the UI. The screen is kept on during a load (Wake Lock).
+2. **`ModelLoader` (`src/loader.ts`)** starts a fresh worker per file (`spawn(family)`), so the WASM heap is released afterwards.
+3. **`src/worker/occt.worker.ts`** reads the `Blob` itself (a picked file is never copied through the main thread), then reads the whole file or goes part by part, as step_viewer does, with the thresholds from the budget.
+   - On phones, big files are meshed with a coarser **linear** deflection (`Budget.deflectionScale`). The angular deflection never changes: circle detection (`MAX_ARC_STEP`) and the face-area correction depend on it.
+   - `fromStep` (`core/step/adapt.ts`) converts step_viewer's result into the unified `ImportResult` (`core/scene.ts`), which every format will produce. Its buffers are transferred, not copied.
+4. **`src/viewer/model.ts` (`Model`)** builds the three.js groups from the `SceneNode` tree. Nodes may carry a matrix (FBX, URDF); STEP geometry is already placed. Picking (BVH) is built in the background after the model shows (`buildBVHInBackground`); until then rotation pivots about the orbit target.
+
+### Phone UI
+
+- `index.html` holds the static skeleton: top bar (open, file name, fit), the 3D view, a bottom sheet, the tab bar. `App` looks elements up with `$()` (throws when one is missing) and routes clicks on `[data-action]`, `[data-tab]`, `[data-view]` and `[data-sel]`.
+- **Layout is a CSS grid** (`style.css`): the sheet is a grid row, so the 3D view shrinks instead of being covered. In landscape (height ≤ 600 px) and on wide screens the sheet becomes a right-hand column. Columns are `minmax(0, 1fr)`: with plain `1fr` a long part name widens the whole page.
+- **Gestures** (`bindViewport`): one finger rotates about the touched point, two fingers pinch-zoom and pan (`Viewer`/`orbit.ts`); a tap selects; a double tap re-centres; a long press (550 ms) selects and opens the 信息 sheet. The canvas has `touch-action: none`, the rest of the page `manipulation`.
+- **The back gesture** closes the top layer first: opening a sheet or dialog pushes a history entry (`pushLayer`, `withLayer`), and `popstate` closes dialog → sheet. A layer closed another way (its button, a tab, dragging the sheet down) drops its entry with `dropLayer`, whose `popstate` is ignored.
+- The toast is a snackbar at the bottom of the 3D view, so it never covers the selection bar at the top.
+- **No CSS animation while loading**: with software compositing a per-frame animation slows the WASM parse about 2.5×. The progress bar is updated from a 250 ms timer.
+- Buttons are at least 40–44 px; safe-area insets are respected (`viewport-fit=cover`).
+
+### Invariants carried over from step_viewer
+
+- Geometry is in model space, in mm for STEP (`ImportResult.mm` = mm per model unit).
+- B-rep faces are triangle ranges (`MeshData.faceRanges`): never reorder `index`; the picking BVH is built with `indirect: true`.
+- Edges are B-rep face boundaries (`core/step/edges.ts`); plain meshes have none, and the 仅边线 mode then leaves them shaded.
+- Never turn a whole STEP file into one string; `StepIndex` works on bytes.
+- `src/core` is pure and DOM-free (type-checked by `tsconfig.node.json`). Any module a test imports must be DOM-free too: `src/formats.ts`, `src/remote.ts`, `src/viewer/orbit.ts`.
+
+### Tests
+
+- `tests/formats.test.ts` and `tests/budget.test.ts` cover format detection and the memory budget.
+- The step tests are step_viewer's. `tests/sample.test.ts` runs OpenCascade in Node on `STEP_SAMPLE` / `STEP_SAMPLE_LARGE`; for the reference assembly `升降机构组件-V1.STEP` it asserts SolidWorks' face area 41759.59 mm² and perimeter 899.38 mm. Re-run it after changing geometry, edges or tessellation.
+
+## Conventions
+
+- Commit messages: `feat: …`, `fix: …`, `ci: …`, `docs: …`, with the description in Chinese.
+- Dev and preview servers bind to 127.0.0.1:5300 only (5280 is step_viewer, 5290 fbx_viewer).
+- Budget numbers (`core/budget.ts`) are first guesses; change them only with measurements from real phones, and record those in the README table.
