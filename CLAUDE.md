@@ -43,6 +43,7 @@ npx cap sync android                        # after npm run build: copy dist/ an
 - Send real input with `Input.dispatchTouchEvent` (tap, drag, two-finger pinch, long press ≥ 550 ms), then read `window.cadViewer` (`model`, `viewer.camera`, `viewer.controls.target`, `bvhReady`).
 - Hand local files to `#file-input` with `DOM.setFileInputFiles`.
 - Do not enable the `Debugger` domain: WASM then runs about 5× slower.
+- Headless Chrome draws with SwiftShader, on the CPU, at roughly 0.4 M triangles a second. A frame of a big model takes seconds, and Chrome delivers touch moves with the next frame, so they lag behind as well. Check the proxy switch (`viewer.moving`, `record.proxy.visible`) on a phone budget (`?mobile=1&mem=8`); frame rates mean nothing here.
 
 **On a real phone:** connect it over USB, run `adb reverse tcp:5300 tcp:5300`, and open `http://localhost:5300/?debug` in the phone's Chrome. `adb forward tcp:9222 localabstract:chrome_devtools_remote` gives CDP access to the phone's tabs.
 
