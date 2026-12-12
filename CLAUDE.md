@@ -47,8 +47,9 @@ npx cap sync android                        # after npm run build: copy dist/ an
 
 ## Deployment
 
-Planned: repository `tony1213/cad-viewer`, site https://tony1213.github.io/cad-viewer/. `.github/workflows/deploy.yml` (from step_viewer) runs `npm ci`, `npm test` and `npm run build`, then deploys `dist/` to GitHub Pages; pushing to `main` publishes the site. `.github/workflows/android.yml` builds the APK on the same pushes.
-- **Ask the user before creating the GitHub repository, pushing, or uploading secrets** (`gh secret set`, for the APK signing key; remind them to back the key up).
+Repository `tony1213/cad-viewer` (public), site https://tony1213.github.io/cad-viewer/. `.github/workflows/deploy.yml` (from step_viewer) runs `npm ci`, `npm test` and `npm run build`, then deploys `dist/` to GitHub Pages; pushing to `main` publishes the site. `.github/workflows/android.yml` builds the APK on the same pushes.
+- The APK signing key is a repository secret (`CAD_VIEWER_KEYSTORE_BASE64`, `CAD_VIEWER_KEYSTORE_PASSWORD`). Ask the user before replacing it: a new key means the installed app must be uninstalled before the next version installs.
+- Pushing a `v*` tag publishes a GitHub release with the APK.
 - **Keep every URL relative.** `base: './'` lets one build run at `/`, under `/cad-viewer/` and inside the Android app. Workers: `new URL('./x.worker.ts', import.meta.url)`; the WASM file: a `?url` import.
 - The service worker (`vite-plugin-pwa`, `src/pwa.ts`) precaches the app and the 7.6 MB WASM. It is not registered on the dev server or inside the Android app. A new version shows a 「有新版本可用」 toast; it never reloads by itself.
 
