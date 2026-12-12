@@ -4,7 +4,7 @@
  * colours and material groups (FBX, OBJ, DAE).
  */
 import * as THREE from 'three';
-import type { ImportResult, MeshData, ModelStats, SceneNode } from '../core/scene';
+import type { AxisName, ImportResult, MeshData, ModelStats, SceneNode } from '../core/scene';
 
 export type DisplayMode = 'shaded-edges' | 'shaded' | 'edges';
 
@@ -37,6 +37,8 @@ export interface MeshRecord {
   mesh: THREE.Mesh;
   /** B-rep boundary edges; null for plain meshes */
   edges: THREE.LineSegments | null;
+  /** coarse stand-in drawn while the view moves (big meshes only); shares the materials */
+  proxy: THREE.Mesh | null;
   /** one per material group (a single one for most meshes) */
   materials: THREE.MeshStandardMaterial[];
   baseColors: THREE.Color[];
@@ -68,7 +70,14 @@ const srgb = (rgb: readonly number[]) => new THREE.Color().setRGB(rgb[0], rgb[1]
 interface SharedGeometry {
   geometry: THREE.BufferGeometry;
   edges: THREE.BufferGeometry | null;
+  proxy: THREE.BufferGeometry | null;
   hasVertexColors: boolean;
+}
+
+/** Vertex colours as a three.js attribute: RGBA when there are four values per vertex, normalized when uint16. */
+function colorAttribute(colors: Uint16Array | Float32Array, vertexCount: number): THREE.BufferAttribute {
+  const size = colors.length === vertexCount * 4 ? 4 : 3;
+  return new THREE.BufferAttribute(colors, size, colors instanceof Uint16Array);
 }
 
 export class Model {
@@ -79,6 +88,8 @@ export class Model {
   readonly stats: ModelStats;
   /** millimetres per model unit */
   readonly mm: number;
+  /** the up axis the file states (FBX, glTF, COLLADA); undefined: unknown */
+  readonly upAxis: AxisName | undefined;
 
   displayMode: DisplayMode = 'shaded-edges';
   colorByPart = false;
@@ -90,6 +101,7 @@ export class Model {
   private readonly clipPlanes: THREE.Plane[] = [];
   private readonly partColors = new Map<string, THREE.Color>();
   private readonly geometries = new Map<number, SharedGeometry>();
+  private lowRes = false;
 
   constructor(
     result: ImportResult,
@@ -97,6 +109,7 @@ export class Model {
   ) {
     this.stats = result.stats;
     this.mm = result.mm;
+    this.upAxis = result.upAxis;
     this.group.name = fileName;
     this.tree = this.build(result.root, result, null, 0);
     this.group.add(this.tree.group);
@@ -134,6 +147,8 @@ export class Model {
       const rec = this.createMesh(result.meshes[mi], mi, node);
       node.meshes.push(rec);
       group.add(rec.mesh);
+      // a sibling, not a child: hiding the full mesh while the view moves must not hide its proxy
+      if (rec.proxy) group.add(rec.proxy);
     }
     for (const c of sn.children) {
       const child = this.build(c, result, node, depth + 1);
@@ -170,8 +185,7 @@ export class Model {
     let hasVertexColors = false;
     const vertexCount = data.position.length / 3;
     if (data.vertexColors && data.vertexColors.length >= vertexCount * 3) {
-      const size = data.vertexColors.length === vertexCount * 4 ? 4 : 3;
-      geom.setAttribute('color', new THREE.BufferAttribute(data.vertexColors, size, data.vertexColors instanceof Uint16Array));
+      geom.setAttribute('color', colorAttribute(data.vertexColors, vertexCount));
       hasVertexColors = true;
     } else if (data.faceColors) {
       // B-rep face colours become vertex colours (faces do not share vertices in OpenCascade's meshes)
@@ -201,13 +215,26 @@ export class Model {
       edges = new THREE.BufferGeometry();
       edges.setAttribute('position', new THREE.BufferAttribute(data.edges, 3));
     }
-    const shared = { geometry: geom, edges, hasVertexColors };
+    let proxy: THREE.BufferGeometry | null = null;
+    const p = data.proxy;
+    if (p) {
+      proxy = new THREE.BufferGeometry();
+      proxy.setAttribute('position', new THREE.BufferAttribute(p.position, 3));
+      proxy.setIndex(new THREE.BufferAttribute(p.index, 1));
+      if (p.normal) proxy.setAttribute('normal', new THREE.BufferAttribute(p.normal, 3));
+      else proxy.computeVertexNormals();
+      if (hasVertexColors && p.vertexColors) proxy.setAttribute('color', colorAttribute(p.vertexColors, p.position.length / 3));
+      p.groups?.forEach((g, i) => proxy!.addGroup(g.start, g.count, i));
+      proxy.boundingBox = geom.boundingBox;
+      proxy.boundingSphere = geom.boundingSphere;
+    }
+    const shared = { geometry: geom, edges, proxy, hasVertexColors };
     this.geometries.set(index, shared);
     return shared;
   }
 
   private createMesh(data: MeshData, index: number, node: NodeInfo): MeshRecord {
-    const { geometry, edges: edgeGeom, hasVertexColors } = this.geometryOf(data, index);
+    const { geometry, edges: edgeGeom, proxy: proxyGeom, hasVertexColors } = this.geometryOf(data, index);
     const meshColor = srgb(data.color ?? DEFAULT_COLOR);
     const baseColors = data.groups?.length ? data.groups.map((g) => (g.color ? srgb(g.color) : meshColor.clone())) : [meshColor];
     const materials = baseColors.map(
@@ -244,7 +271,17 @@ export class Model {
       this.partColors.set(key, partColor);
     }
 
-    const rec: MeshRecord = { index, data, node, mesh, edges, materials, baseColors, edgeMaterial, partColor, hasVertexColors, cap: null };
+    let proxy: THREE.Mesh | null = null;
+    if (proxyGeom) {
+      proxy = new THREE.Mesh(proxyGeom, mesh.material);
+      proxy.position.copy(mesh.position);
+      proxy.updateMatrix();
+      proxy.matrixAutoUpdate = false;
+      proxy.visible = false;
+      proxy.raycast = () => {};
+    }
+
+    const rec: MeshRecord = { index, data, node, mesh, proxy, edges, materials, baseColors, edgeMaterial, partColor, hasVertexColors, cap: null };
     mesh.userData.record = rec;
     this.records.push(rec);
     return rec;
@@ -378,6 +415,21 @@ export class Model {
     return this.records.some((r) => r.edges);
   }
 
+  get hasProxy(): boolean {
+    return this.records.some((r) => r.proxy);
+  }
+
+  /** Draw the proxies instead of their full meshes (while the view moves). */
+  setLowRes(on: boolean): void {
+    if (on === this.lowRes) return;
+    this.lowRes = on;
+    for (const rec of this.records) {
+      if (!rec.proxy) continue;
+      rec.mesh.visible = !on;
+      rec.proxy.visible = on;
+    }
+  }
+
   /** Clip the model with `plane` (null = off). Closed meshes get a flat-coloured cap. */
   setSectionPlane(plane: THREE.Plane | null): void {
     this.sectionPlane = plane;
@@ -462,6 +514,7 @@ export class Model {
       g.geometry.disposeBoundsTree?.();
       g.geometry.dispose();
       g.edges?.dispose();
+      g.proxy?.dispose();
     }
     this.geometries.clear();
     this.group.removeFromParent();

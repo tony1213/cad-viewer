@@ -14,16 +14,11 @@ import { importSplit, inProcessMesher, planSplit, type Mesher } from '../core/st
 import { parseStepStructure, type StepStructure } from '../core/step/step-structure';
 import type { MeshData, ModelFormat, OcctResult } from '../core/step/types';
 import type { ImportRequest, MeshJob, MeshReply, WorkerResponse } from './protocol';
+import { describeError } from './errors';
 
 const scope = self as unknown as Worker;
 const post = (msg: WorkerResponse, transfer: Transferable[] = []) => scope.postMessage(msg, transfer);
 const createOcct = () => occtimportjs({ locateFile: () => wasmUrl });
-
-function describeError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (err instanceof RangeError || /memory|OOM|enlarge|allocation/i.test(msg)) return '内存不足：模型太大，无法在本机完成解析。请关闭其他应用后重试。';
-  return msg;
-}
 
 function read(occt: OcctModule, format: ModelFormat, bytes: Uint8Array, scale: number): OcctResult {
   const params = { ...MESH_PARAMS, linearDeflection: MESH_PARAMS.linearDeflection * scale };

@@ -1,8 +1,18 @@
 # 模型查看器（手机版）
 
-在 Android 手机上查看 3D 模型：出差没带电脑时，也能打开 STEP 等文件，看装配结构、隐藏零件、看尺寸。模型由 OpenCascade（WebAssembly）在手机上解析，**文件不会上传到任何地方**。
+在 Android 手机上查看 3D 模型：出差没带电脑时，也能打开 STEP、FBX 等文件，看装配结构、隐藏零件、看尺寸。模型在手机上解析（STEP 用 OpenCascade 的 WebAssembly 版），**文件不会上传到任何地方**。
 
-目前支持 **STEP / IGES / BREP**。FBX、STL / OBJ / PLY / DAE / glTF 和 URDF（机器人）会在后续版本加入；测量、剖切、截图分享也在计划中。
+目前支持：
+
+| 格式 | 说明 |
+|---|---|
+| **STEP / IGES / BREP** | 装配树、零件颜色、棱边 |
+| **FBX** | 二进制和文本格式；显示材质颜色和顶点颜色，不显示贴图；带动画的模型按静止姿态显示 |
+| **STL / OBJ / PLY** | 文件里不记录单位：按毫米显示，模型总尺寸不到 2 个单位时按米显示（机器人包里的网格多是米）。单独打开 OBJ 时不读 .mtl 材质文件 |
+| **glTF / GLB** | 请用单个文件的 .glb；数据放在另一个 .bin 文件里的 .gltf 无法单独打开，Draco 压缩暂不支持 |
+| **DAE（COLLADA）** | 单位和朝上的轴按文件里的设置 |
+
+URDF（机器人）会在后续版本加入；测量、剖切、截图分享也在计划中。
 
 > 电脑上请继续用 [STEP 查看器](https://tony1213.github.io/step-viewer/)、[FBX 查看器](https://tony1213.github.io/fbx-viewer/) 和 [URDF 查看器](https://tony1213.github.io/urdf-viewer/)，功能更全。
 
@@ -44,11 +54,19 @@
 - 超过 60 MB 时网格精度放宽 2 倍，超过 200 MB 时放宽 3 倍，以节省内存。只放宽弦高，圆和孔的识别不受影响。
 - 预计内存不够时，打开前会先提示。打开大文件前请关掉其他应用；加载期间屏幕保持常亮。
 
+FBX 和网格文件（STL、OBJ、glTF 等）有 **省内存模式**：
+
+- 三角面数超出本机的显示能力时（手机上约为「内存 GB 数 × 60 万」，最少 150 万、最多 800 万；电脑上 3000 万），解析完先在后台简化，再显示。原始网格不会传给显示部分，也不占显卡内存。
+- 简化后的形状是近似的。打开时会提示，「信息」里写明原来和现在的三角面数。
+- 模型超过 100 万面时（电脑上 200 万），转动、缩放的过程中临时显示一个更粗的网格，手指松开后换回原样，这样转起来不卡。
+
 这些阈值是初始值，会根据真机实测调整：
 
 | 手机 | 内存 | 文件 | 大小 | 用时 | 结果 |
 |---|---|---|---|---|---|
 | （待测） | | | | | |
+
+参考（电脑上模拟 8 GB 内存的手机，`?mobile=1&mem=8`，不是真机）：ZBrush 导出的 FBX，342 MB、1169 万面，36 秒打开，简化为 480 万面，浏览器峰值内存约 1.7 GB，打开后约 0.7 GB。
 
 ## 开发
 
@@ -58,6 +76,7 @@ npm install        # 只需第一次
 npm run dev        # 开发服务器 http://127.0.0.1:5300
 npm test           # 单元测试
 STEP_SAMPLE=/path/to/model.STEP npm test   # 额外用真实文件做验收
+FBX_SAMPLE=/path/to/model.fbx npm test     # 同上，FBX（含手机上的省内存模式）
 npm run build      # 类型检查 + 构建到 dist/
 ```
 
@@ -66,8 +85,12 @@ npm run build      # 类型检查 + 构建到 dist/
 安卓 App：`npm run build && npx cap sync android` 把网页复制进 `android/`；安装包在 GitHub Actions 里构建（`.github/workflows/android.yml`，本机不需要装 JDK 和 Android SDK）。App 里的网页可以在电脑 Chrome 的 `chrome://inspect` 里调试。
 
 主要目录：
-- `src/core`：纯逻辑，可在 Node 中测试：内存预算（`budget.ts`）、统一的场景格式（`scene.ts`）、STEP 解析（`step/`，来自 STEP 查看器）。
-- `src/worker`：在 Web Worker 中运行 OpenCascade。
+- `src/core`：纯逻辑，可在 Node 中测试：
+  - 内存预算（`budget.ts`）、统一的场景格式（`scene.ts`）；
+  - STEP 解析（`step/`，来自 STEP 查看器）、FBX 解析（`fbx/`，来自 FBX 查看器）；
+  - STL、OBJ、PLY、DAE、glTF 的读取（`mesh/`）；
+  - 省内存模式的简化和旋转时用的粗网格（`reduce.ts`、`edit/simplify.ts`、`lod.ts`）。
+- `src/worker`：在 Web Worker 中解析文件（OpenCascade；FBX 和网格），并行简化，建拾取用的加速结构。
 - `src/viewer`：three.js 场景、触控旋转、拾取。
 - `src/ui`：底部面板、零件树、信息面板、对话框。
 - `src/formats.ts`：按扩展名和文件头识别格式。
@@ -77,5 +100,8 @@ npm run build      # 类型检查 + 构建到 dist/
 - [occt-import-js](https://github.com/kovacsv/occt-import-js)（LGPL-2.1，OpenCascade）
 - [three.js](https://threejs.org)
 - [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh)
+- [meshoptimizer](https://github.com/zeux/meshoptimizer)（MIT，网格简化）
+- [fflate](https://github.com/101arrowz/fflate)（MIT，FBX 里压缩的数组）
+- [txml](https://github.com/TobiasNickel/tXml)（MIT，读取 DAE 的 XML）
 - [vite-plugin-pwa](https://github.com/vite-pwa/vite-plugin-pwa)
 - [Capacitor](https://capacitorjs.com)（安卓 App 外壳）

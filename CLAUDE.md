@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A phone-first viewer for 3D model files: STEP / IGES / BREP now, then FBX, plain meshes (STL, OBJ, PLY, DAE, glTF) and URDF robots. It is built with Vite, TypeScript, three.js and occt-import-js (OpenCascade compiled to WebAssembly).
+A phone-first viewer for 3D model files: STEP / IGES / BREP, FBX and plain meshes (STL, OBJ, PLY, DAE, glTF) now, URDF robots next. It is built with Vite, TypeScript, three.js and occt-import-js (OpenCascade compiled to WebAssembly).
 - It ships as a web page (GitHub Pages, installable as a PWA, works offline after the first visit). An Android APK (Capacitor) will follow, so that files from WeChat / QQ can be opened with 「用其他应用打开」.
 - **Files never leave the phone:** they are parsed on the device and never uploaded. Models are usually proprietary.
 - All user-facing text is Chinese: UI, toasts, dialogs, the README, and `Error` messages. `App.showError` shows those as toasts, even when they are thrown in a worker or in `src/core`. Code comments and identifiers are English.
@@ -21,6 +21,7 @@ npm run typecheck                           # tsc on tsconfig.json (src, DOM) an
 npm run build                               # typecheck + vite build → dist/ (with the service worker)
 STEP_SAMPLE=/path/model.STEP npm test       # acceptance on a real file (see Tests)
 STEP_SAMPLE_LARGE=/path/big.STEP npm test   # part-by-part import of a file too big for one pass (takes minutes)
+FBX_SAMPLE=/path/model.fbx npm test         # FBX import, then the phone's memory-saving mode and proxies (~1 min for 342 MB)
 npx cap sync android                        # after npm run build: copy dist/ and plugins into android/ (gitignored copies)
 ```
 
@@ -74,11 +75,11 @@ The DOM-free code is copied, not shared. When a desktop viewer fixes a bug in on
 
 | Here | Source | Notes |
 |---|---|---|
-| `src/core/step/*` (except `adapt.ts`), `src/worker/mesh.worker.ts`, `src/viewer/picking.ts`, `src/remote.ts`, `tsconfig*.json`, `.github/workflows/deploy.yml`, `tests/{edges,geom,pipeline,step-structure,step-split,sample,remote}.test.ts` | step_viewer@fb2f70f | import paths adjusted to `core/step/`; `remote.ts` messages say 「打开文件」 instead of drag and drop |
-| `src/worker/occt.worker.ts`, `src/loader.ts`, `src/viewer/model.ts`, `src/ui/tree.ts`, `src/ui/info-panel.ts` | step_viewer@fb2f70f | rewritten: budget-driven thresholds, unified scene format, touch UI |
+| `src/core/step/*` (except `adapt.ts`), `src/worker/mesh.worker.ts`, `src/remote.ts`, `tsconfig*.json`, `.github/workflows/deploy.yml`, `tests/{edges,geom,pipeline,step-structure,step-split,sample,remote}.test.ts` | step_viewer@fb2f70f | import paths adjusted to `core/step/`; `remote.ts` messages say 「打开文件」 instead of drag and drop |
+| `src/worker/occt.worker.ts`, `src/loader.ts`, `src/viewer/model.ts`, `src/viewer/picking.ts`, `src/ui/tree.ts`, `src/ui/info-panel.ts` | step_viewer@fb2f70f | rewritten: budget-driven thresholds, unified scene format, touch UI, proxies; `picking.ts` builds big meshes' BVH in `bvh.worker.ts` |
 | `src/viewer/viewer.ts`, `orbit.ts`, `gizmo.ts`, `tests/orbit.test.ts` | fbx_viewer@3d3de73 | unchanged (the superset of step_viewer's, with `markMoving`) |
-| FBX core and workers (milestone M3) | fbx_viewer@3d3de73 | not copied yet |
-| URDF parser, STL / OBJ / DAE readers (milestone M4) | urdf-viewer@bac4477 `RobotViewer.jsx` | to be ported to TS; XML via a worker-safe parser instead of DOMParser |
+| `src/core/fbx/*` (except `adapt.ts`), `src/core/{units,lod,bvh}.ts`, `src/core/edit/{mesh,simplify}.ts`, `tests/helpers/{fbx-writer,meshes}.ts`, `tests/simplify.test.ts`, `tests/fbx-{parse,geometry}.test.ts` (there `parse`, `geometry`) | fbx_viewer@3d3de73 | unchanged, except `simplify.ts`: `SimplifyOptions.finalPassMax` (the final pass holds a whole mesh; skipped above the phone's limit) |
+| URDF parser and mesh lookup (milestone M4) | urdf-viewer@bac4477 `RobotViewer.jsx` | to be ported to TS; XML via txml (worker-safe) instead of DOMParser. The mesh readers it needs are `src/core/mesh/*`, written here |
 
 ## Architecture
 
@@ -88,11 +89,15 @@ The DOM-free code is copied, not shared. When a desktop viewer fixes a bug in on
    - `detectFormat` (`src/formats.ts`) goes by extension, then by the first bytes: Android pickers and WeChat often hand over files with a wrong or missing extension. The file input has no `accept` filter for the same reason. `assertAvailable` refuses formats whose importer is not in the build yet.
    - `budgetFor` (`src/core/budget.ts`) turns the device (`browserDevice`) and file size into thresholds; `memoryWarning` asks for confirmation before a load that will probably run out of memory.
    - Every load gets a number (`loadSeq`). 取消 or a newer load aborts the download and terminates the worker; a stale load must not touch the UI. The screen is kept on during a load (Wake Lock).
-2. **`ModelLoader` (`src/loader.ts`)** starts a fresh worker per file (`spawn(family)`), so the WASM heap is released afterwards.
+2. **`ModelLoader` (`src/loader.ts`)** starts a fresh worker per file (`spawn(family)`), so the WASM heap is released afterwards: `occt.worker.ts` for STEP / IGES / BREP, `import.worker.ts` for FBX and plain meshes.
 3. **`src/worker/occt.worker.ts`** reads the `Blob` itself (a picked file is never copied through the main thread), then reads the whole file or goes part by part, as step_viewer does, with the thresholds from the budget.
    - On phones, big files are meshed with a coarser **linear** deflection (`Budget.deflectionScale`). The angular deflection never changes: circle detection (`MAX_ARC_STEP`) and the face-area correction depend on it.
-   - `fromStep` (`core/step/adapt.ts`) converts step_viewer's result into the unified `ImportResult` (`core/scene.ts`), which every format will produce. Its buffers are transferred, not copied.
-4. **`src/viewer/model.ts` (`Model`)** builds the three.js groups from the `SceneNode` tree. Nodes may carry a matrix (FBX, URDF); STEP geometry is already placed. Picking (BVH) is built in the background after the model shows (`buildBVHInBackground`); until then rotation pivots about the orbit target.
+   - `fromStep` (`core/step/adapt.ts`) converts step_viewer's result into the unified `ImportResult` (`core/scene.ts`), which every format produces. Its buffers are transferred, not copied.
+4. **`src/worker/import.worker.ts`** reads FBX (`core/fbx`, then `fromFbx` in `core/fbx/adapt.ts`) or a plain mesh (`importMesh`, `core/mesh/*`), then fits the result to the device before posting it:
+   - **Memory-saving mode** (`reduceToBudget`, `core/reduce.ts`): above `Budget.displayTriangles` the big meshes are simplified (fbx_viewer's slab simplifier, meshoptimizer), in up to `Budget.simplifyWorkers` `simplify.worker.ts` helpers. The original mesh never reaches the main thread or the GPU. `stats.simplified = { from, to }`, a notice and a toast say so; M5's measurements must be marked approximate (「近似」) when it is set.
+   - **Interaction proxies** (`buildProxies`, `core/lod.ts`): above `Budget.proxyAbove` triangles, big meshes get a coarse `MeshData.proxy`, drawn while the view moves (`Model.setLowRes(viewer.moving)` from `viewer.beforeRender`).
+   - The file's bytes are let go of once parsed. `MeshData.weld` (vertex → shared position, so simplification does not open cracks at split normals) is dropped before posting.
+5. **`src/viewer/model.ts` (`Model`)** builds the three.js groups from the `SceneNode` tree. Nodes may carry a matrix (FBX, glTF, DAE, URDF); STEP geometry is already placed. Meshes that share arrays share one `BufferGeometry`. Picking (BVH) is built in the background after the model shows (`buildBVHInBackground`): small meshes in idle slices, meshes over 200k triangles in `bvh.worker.ts` from copies of their arrays. Until then rotation pivots about the orbit target.
 
 ### Phone UI
 
@@ -107,14 +112,20 @@ The DOM-free code is copied, not shared. When a desktop viewer fixes a bug in on
 ### Invariants carried over from step_viewer
 
 - Geometry is in model space, in mm for STEP (`ImportResult.mm` = mm per model unit).
+  - FBX: `guessUnit` (`core/units.ts`; ZBrush files are mm). glTF: metres, +Y up. COLLADA: `<unit>` and `<up_axis>`.
+  - STL / OBJ / PLY record no unit: millimetres, or metres when the model is under 2 units across (meshes from robot packages).
+  - A file that states its up axis (`ImportResult.upAxis`) overrides the user's saved setting for that model.
 - B-rep faces are triangle ranges (`MeshData.faceRanges`): never reorder `index`; the picking BVH is built with `indirect: true`.
 - Edges are B-rep face boundaries (`core/step/edges.ts`); plain meshes have none, and the 仅边线 mode then leaves them shaded.
+- Plain meshes are indexed, with crease-angle normals (40°, `core/mesh/build.ts`): vertices are split only at sharp edges. Readers keep per-vertex data in typed arrays (their hash tables included), never in `Map`s or arrays of objects: big files must fit in a phone's memory.
 - Never turn a whole STEP file into one string; `StepIndex` works on bytes.
 - `src/core` is pure and DOM-free (type-checked by `tsconfig.node.json`). Any module a test imports must be DOM-free too: `src/formats.ts`, `src/remote.ts`, `src/viewer/orbit.ts`.
 
 ### Tests
 
 - `tests/formats.test.ts` and `tests/budget.test.ts` cover format detection and the memory budget.
+- `tests/mesh-readers.test.ts` builds small STL / OBJ / PLY / DAE / GLB files in memory (no model files in the repo); `tests/reduce.test.ts` covers the memory-saving mode, the proxies and `fromFbx`.
+- `tests/fbx-sample.test.ts` imports `FBX_SAMPLE` and takes it through an 8 GB phone's budget; for fbx_viewer's reference sculpt `脸皮1201-C.fbx` it asserts 11,694,199 triangles, mm units and +Y up.
 - The step tests are step_viewer's. `tests/sample.test.ts` runs OpenCascade in Node on `STEP_SAMPLE` / `STEP_SAMPLE_LARGE`; for the reference assembly `升降机构组件-V1.STEP` it asserts SolidWorks' face area 41759.59 mm² and perimeter 899.38 mm. Re-run it after changing geometry, edges or tessellation.
 
 ## Conventions

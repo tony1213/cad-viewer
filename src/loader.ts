@@ -15,6 +15,9 @@ function spawn(family: Family): Worker {
   switch (family) {
     case 'occt':
       return new Worker(new URL('./worker/occt.worker.ts', import.meta.url), { type: 'module', name: 'occt' });
+    case 'fbx':
+    case 'mesh':
+      return new Worker(new URL('./worker/import.worker.ts', import.meta.url), { type: 'module', name: family });
     default:
       throw new Error(`暂不支持 ${family} 文件。`);
   }

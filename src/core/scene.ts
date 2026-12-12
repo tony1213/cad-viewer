@@ -1,10 +1,12 @@
 /**
- * The one scene format every importer produces (STEP/IGES/BREP now; FBX, meshes and URDF later) and the viewer reads.
- * DOM-free: built in workers, transferred to the main thread, and used by Node tests.
+ * The one scene format every importer produces (STEP/IGES/BREP, FBX and plain meshes now; URDF later) and the viewer
+ * reads. DOM-free: built in workers, transferred to the main thread, and used by Node tests.
  */
 
 export type Vec3 = [number, number, number];
 export type RGB = [number, number, number];
+/** An up axis as a file states it (FBX GlobalSettings, glTF, COLLADA <up_axis>). */
+export type AxisName = '+X' | '-X' | '+Y' | '-Y' | '+Z' | '-Z';
 
 /** File formats the app can open (by family: one importer per family). */
 export type FormatKind = 'step' | 'iges' | 'brep' | 'fbx' | 'stl' | 'obj' | 'ply' | 'dae' | 'gltf' | 'urdf';
@@ -25,6 +27,19 @@ export interface MeshGroup {
   /** sRGB; null = the mesh's colour */
   color: RGB | null;
   opacity: number;
+}
+
+/**
+ * A coarse stand-in for a big mesh, drawn while the view moves. It has its own compact vertex arrays (scattered reads
+ * from a buffer of millions are slow on phone GPUs) and the mesh's material groups, in the same order.
+ */
+export interface MeshProxy {
+  position: Float32Array;
+  normal: Float32Array | null;
+  vertexColors?: Uint16Array | Float32Array | null;
+  index: Uint32Array;
+  /** one per group of the mesh (absent when the mesh has none) */
+  groups?: { start: number; count: number }[];
 }
 
 /**
@@ -53,6 +68,13 @@ export interface MeshData {
   circles: CircleEdge[];
   /** watertight: every edge is shared by exactly two faces (section caps are drawn only for closed meshes) */
   closed: boolean;
+  /** drawn instead of the mesh while the view moves (big meshes only) */
+  proxy?: MeshProxy | null;
+  /**
+   * Workers only, dropped before the result is posted: the place of every vertex. Vertices split for sharp edges or
+   * seams share it, so simplification keeps them together.
+   */
+  weld?: Uint32Array | null;
 }
 
 /** Scene tree node. `meshes` index ImportResult.meshes; one mesh may be drawn by several nodes. */
@@ -80,6 +102,8 @@ export interface ModelStats {
   details: [string, string][];
   /** notes shown in the info panel (incomplete parts, simplified display, …) */
   notices: string[];
+  /** memory-saving mode: triangles in the file, and in what is shown */
+  simplified?: { from: number; to: number };
 }
 
 export interface ImportResult {
@@ -87,6 +111,8 @@ export interface ImportResult {
   meshes: MeshData[];
   /** millimetres per model unit (STEP: 1; URDF: 1000) */
   mm: number;
+  /** the up axis the file states; absent: unknown, the user's choice applies */
+  upAxis?: AxisName;
   stats: ModelStats;
   /** problems worth a toast right after loading (Chinese, shown as they are) */
   warnings: string[];
@@ -97,6 +123,8 @@ export function transferablesOf(result: ImportResult): ArrayBuffer[] {
   const out = new Set<ArrayBuffer>();
   for (const m of result.meshes) {
     for (const a of [m.position, m.normal, m.vertexColors, m.index, m.faceRanges, m.faceColors, m.edges]) if (a) out.add(a.buffer as ArrayBuffer);
+    const p = m.proxy;
+    if (p) for (const a of [p.position, p.normal, p.vertexColors, p.index]) if (a) out.add(a.buffer as ArrayBuffer);
   }
   return [...out];
 }

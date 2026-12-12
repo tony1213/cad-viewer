@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
+import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree, MeshBVH } from 'three-mesh-bvh';
+import type { SerializedBvh } from '../core/bvh';
 import { findFace } from '../core/step/geom';
 import { recordOf, type MeshRecord, type Model } from './model';
 import type { Viewer } from './viewer';
@@ -19,28 +20,79 @@ export interface PickHit {
   face: number;
 }
 
-/** Build BVHs for fast picking during idle time, a few meshes per slice; `done` runs when all exist. Returns a cancel function. */
+/** meshes with more triangles than this get their BVH from a worker (building one on the main thread would freeze it) */
+const WORKER_TRIANGLES = 200_000;
+
+const triangles = (g: THREE.BufferGeometry) => (g.index ? g.index.count / 3 : 0);
+
+/** An own copy of a typed array's elements (posting a view would copy its whole buffer). */
+function copyOf<T extends Float32Array | Uint32Array>(a: T): T {
+  return a.slice() as T;
+}
+
+/**
+ * Build BVHs for fast picking: small meshes during idle time, a few per slice; big ones in a worker, one at a time.
+ * `done` runs when every mesh has one. Returns a cancel function.
+ */
 export function buildBVHInBackground(model: Model, done?: () => void): () => void {
-  let i = 0;
+  const geometries = [...new Set(model.records.map((r) => r.mesh.geometry))].filter((g) => !g.boundsTree && g.index);
+  const small = geometries.filter((g) => triangles(g) <= WORKER_TRIANGLES);
+  const big = geometries.filter((g) => triangles(g) > WORKER_TRIANGLES).sort((a, b) => triangles(b) - triangles(a));
   let cancelled = false;
+  let worker: Worker | null = null;
+  let pending = 2;
+  const finish = () => {
+    if (--pending === 0 && !cancelled) done?.();
+  };
+
+  let i = 0;
   const schedule = () => {
     if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(step, { timeout: 300 });
     else setTimeout(step, 16);
   };
   const step = () => {
     const start = performance.now();
-    while (!cancelled && i < model.records.length && performance.now() - start < 12) {
-      const g = model.records[i++].mesh.geometry;
+    while (!cancelled && i < small.length && performance.now() - start < 12) {
+      const g = small[i++];
       // indirect: keep the index buffer untouched – triangle order must keep matching faceRanges
       if (!g.boundsTree) g.computeBoundsTree({ indirect: true });
     }
     if (cancelled) return;
-    if (i < model.records.length) schedule();
-    else done?.();
+    if (i < small.length) schedule();
+    else finish();
   };
   schedule();
+
+  const next = (k: number) => {
+    if (cancelled) return;
+    if (k >= big.length) return finish();
+    const g = big[k];
+    const position = copyOf(g.getAttribute('position').array as Float32Array);
+    const index = copyOf(g.index!.array as Uint32Array);
+    worker = new Worker(new URL('../worker/bvh.worker.ts', import.meta.url), { type: 'module', name: 'bvh' });
+    worker.onmessage = (ev: MessageEvent<{ bvh?: SerializedBvh; error?: string }>) => {
+      worker?.terminate();
+      worker = null;
+      if (cancelled) return;
+      const bvh = ev.data.bvh;
+      // without a BVH this mesh is still picked, only slowly
+      if (bvh) g.boundsTree = MeshBVH.deserialize({ version: 1, roots: bvh.roots, index: null, indirectBuffer: bvh.indirect } as never, g, { setIndex: false });
+      next(k + 1);
+    };
+    worker.onerror = (ev) => {
+      ev.preventDefault();
+      worker?.terminate();
+      worker = null;
+      next(k + 1);
+    };
+    worker.postMessage({ position, index }, [position.buffer, index.buffer]);
+  };
+  next(0);
+
   return () => {
     cancelled = true;
+    worker?.terminate();
+    worker = null;
   };
 }
 

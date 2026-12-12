@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Model, NodeInfo } from '../viewer/model';
+import { formatInfo } from '../formats';
 import { esc, fmt, fmtInt, fmtSeconds, fmtSize } from './dom';
 
 export interface InfoActions {
@@ -102,9 +103,9 @@ export class InfoPanel {
       `<dl>` +
       `<dt>文件</dt><dd>${esc(model.fileName)}</dd>` +
       (facts ? `<dt>大小</dt><dd>${fmtSize(facts.fileSize)}</dd>` : '') +
-      `<dt>格式</dt><dd>${s.format.toUpperCase()}</dd>` +
+      `<dt>格式</dt><dd>${formatInfo(s.format).label}</dd>` +
       `<dt>零件 / 网格</dt><dd>${fmtInt(model.partCount())} / ${fmtInt(s.meshCount)}</dd>` +
-      `<dt>三角面</dt><dd>${fmtInt(s.triangles)}</dd>` +
+      `<dt>三角面</dt><dd>${fmtInt(s.triangles)}${s.simplified ? `<div class="muted">已简化显示，文件中有 ${fmtInt(s.simplified.from)} 个</div>` : ''}</dd>` +
       (box.isEmpty() ? '' : `<dt>总尺寸</dt><dd>${size(box, model.mm)}</dd>`) +
       s.details.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('') +
       (facts ? `<dt>加载耗时</dt><dd>${fmtSeconds(facts.totalMs)}（解析 ${fmtSeconds(s.parseMs)}）</dd>` : '') +

@@ -7,7 +7,17 @@ const desktop: DeviceInfo = { memoryGB: 16, cores: 16, mobile: false };
 
 describe('budgetFor', () => {
   it('keeps step_viewer’s desktop values', () => {
-    expect(budgetFor(desktop, 100 * MB)).toEqual({ splitAbove: 30 * MB, wholeMax: 60 * MB, meshWorkers: 4, deflectionScale: 1 });
+    expect(budgetFor(desktop, 100 * MB)).toEqual({
+      splitAbove: 30 * MB,
+      wholeMax: 60 * MB,
+      meshWorkers: 4,
+      deflectionScale: 1,
+      displayTriangles: 30_000_000,
+      proxyAbove: 2_000_000,
+      proxyTriangles: 600_000,
+      simplifyPassTriangles: Infinity,
+      simplifyWorkers: 4,
+    });
     expect(budgetFor({ memoryGB: 4, cores: 4, mobile: false }, MB).meshWorkers).toBe(2);
   });
 
@@ -18,6 +28,19 @@ describe('budgetFor', () => {
     expect(b.meshWorkers).toBe(1);
     expect(budgetFor(phone(12), MB).meshWorkers).toBe(2);
     expect(budgetFor(phone(16, 4), MB).meshWorkers).toBe(1);
+  });
+
+  it('shows fewer triangles on phones with less memory (memory-saving mode above that)', () => {
+    expect(budgetFor(phone(2), MB).displayTriangles).toBe(1_500_000);
+    expect(budgetFor(phone(4), MB).displayTriangles).toBe(2_400_000);
+    expect(budgetFor(phone(8), MB).displayTriangles).toBe(4_800_000);
+    expect(budgetFor(phone(12), MB).displayTriangles).toBe(7_200_000);
+    expect(budgetFor(phone(24), MB).displayTriangles).toBe(8_000_000);
+    // unknown memory: planned as 4 GB
+    expect(budgetFor(phone(null), MB).displayTriangles).toBe(2_400_000);
+    expect(budgetFor(phone(4), MB).simplifyPassTriangles).toBe(2_000_000);
+    expect(budgetFor(phone(8), MB).proxyAbove).toBeLessThan(budgetFor(desktop, MB).proxyAbove);
+    expect([budgetFor(phone(4), MB), budgetFor(phone(8), MB), budgetFor(phone(12), MB), budgetFor(phone(12, 4), MB)].map((b) => b.simplifyWorkers)).toEqual([1, 2, 3, 1]);
   });
 
   it('coarsens only big files on phones', () => {

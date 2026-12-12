@@ -1,7 +1,7 @@
 import './style.css';
 import { budgetFor, memoryWarning, type Budget, type DeviceInfo } from './core/budget';
 import type { FormatKind } from './core/scene';
-import { assertAvailable, detectFormat, supportedLabel } from './formats';
+import { assertAvailable, detectFormat, formatInfo, supportedLabel, type Family } from './formats';
 import { CancelledError, ModelLoader } from './loader';
 import { browserDevice, isNativeApp, keepScreenOn } from './platform/device';
 import type { IncomingFile } from './platform/native';
@@ -29,22 +29,24 @@ const STAGE_TEXT: Record<LoadStage, string> = {
   structure: '正在读取装配结构…',
   parse: '正在解析几何并生成网格（大文件可能需要几分钟）…',
   edges: '正在生成边线…',
+  geometry: '正在转换网格…',
+  simplify: '面数超出本机的显示能力，正在简化（节省内存）…',
+  lod: '正在生成旋转时用的简化网格…',
   build: '正在构建场景…',
 };
 
-/** Rough progress per stage; the long parse stage advances with time against a size-based estimate. */
-const STAGE_PROGRESS: Record<LoadStage, number> = {
-  download: 0.01,
-  receive: 0.01,
-  read: 0.02,
-  init: 0.04,
-  structure: 0.07,
-  parse: 0.1,
-  edges: 0.92,
-  build: 0.97,
+/**
+ * Where each stage starts on the progress bar, per importer family, in the order the stages come. Inside a stage the
+ * bar follows the worker's reports, or (the parse stage without them) the time against a size-based estimate.
+ */
+const STAGE_START: Record<Family, Partial<Record<LoadStage, number>>> = {
+  occt: { read: 0.02, init: 0.04, structure: 0.07, parse: 0.1, edges: 0.92, build: 0.97 },
+  fbx: { read: 0.02, parse: 0.05, geometry: 0.15, simplify: 0.6, lod: 0.9, build: 0.95 },
+  mesh: { read: 0.02, parse: 0.05, simplify: 0.6, lod: 0.9, build: 0.95 },
+  urdf: { read: 0.02, parse: 0.05, simplify: 0.6, lod: 0.9, build: 0.95 },
 };
-/** desktop parse speed; phones are slower, see parseMsPerMB */
-const PARSE_MS_PER_MB = 650;
+/** desktop parse speed per MB (phones are about 3× slower): OpenCascade, and the FBX node tree */
+const PARSE_MS_PER_MB: Record<Family, number> = { occt: 650, fbx: 8, mesh: 40, urdf: 40 };
 /** share of the progress bar given to downloading a model opened from a link, or receiving one from another app */
 const TRANSFER_SHARE = { download: 0.3, receive: 0.15 } as const;
 type Transfer = keyof typeof TRANSFER_SHARE;
@@ -85,6 +87,7 @@ class App {
   private loadTimer = 0;
   private toastTimer = 0;
   private loadSize = 0;
+  private loadFamily: Family = 'occt';
   private loadStage: LoadStage = 'download';
   private stageStart = 0;
   /** measured progress inside the current stage (part-by-part reading), null = estimate from time */
@@ -134,6 +137,8 @@ class App {
     this.viewer.setProjection(this.settings.projection);
     // picking before the BVHs exist would test every triangle: rotate about the orbit target until then
     this.viewer.pivotAt = (x, y) => (this.model && this.bvhReady ? (pick(this.viewer, this.model, x, y)?.point ?? null) : null);
+    // big models: their light proxies while the view moves, the full meshes once it rests
+    this.viewer.beforeRender.add(() => this.model?.setLowRes(this.viewer.moving));
 
     this.tree = new PartTree($('#tree'), {
       select: (n) => this.select(n, 'tree'),
@@ -181,7 +186,7 @@ class App {
   async openFile(file: File): Promise<void> {
     let kind: FormatKind;
     try {
-      kind = detectFormat(file.name, new Uint8Array(await file.slice(0, 1024).arrayBuffer()));
+      kind = detectFormat(file.name, new Uint8Array(await file.slice(0, 1024).arrayBuffer()), file.size);
       assertAvailable(kind);
     } catch (e) {
       this.showError(e);
@@ -226,7 +231,7 @@ class App {
       const buffer = await downloadModel(url, download.signal, (p) => (this.downloaded = p));
       if (seq !== this.loadSeq) return;
       this.download = null;
-      kind = detectFormat(name, new Uint8Array(buffer, 0, Math.min(1024, buffer.byteLength)));
+      kind = detectFormat(name, new Uint8Array(buffer, 0, Math.min(1024, buffer.byteLength)), buffer.byteLength);
       assertAvailable(kind);
       const budget = budgetFor(this.device, buffer.byteLength);
       const confirmed = await this.confirmMemory(kind, buffer.byteLength, budget);
@@ -247,6 +252,7 @@ class App {
   /** Parses a file that was picked or downloaded, and shows it. False when the load went stale. */
   private async parse(seq: number, name: string, kind: FormatKind, source: Blob | ArrayBuffer, size: number, budget: Budget): Promise<boolean> {
     this.downloaded = null;
+    this.loadFamily = formatInfo(kind).family;
     this.showLoading(name, size);
     // ?split=1 / ?split=0 forces / forbids reading STEP files part by part (default: by the budget)
     const splitParam = new URLSearchParams(location.search).get('split');
@@ -272,8 +278,10 @@ class App {
 
   private budgetText(b: Budget, kind: FormatKind): string {
     const parts = [this.deviceText()];
-    if (kind === 'step') parts.push(b.meshWorkers > 1 ? `${b.meshWorkers} 个线程并行生成网格` : '单线程生成网格');
-    if (b.deflectionScale > 1) parts.push(`网格精度放宽为 ${b.deflectionScale} 倍（节省内存）`);
+    if (formatInfo(kind).family === 'occt') {
+      if (kind === 'step') parts.push(b.meshWorkers > 1 ? `${b.meshWorkers} 个线程并行生成网格` : '单线程生成网格');
+      if (b.deflectionScale > 1) parts.push(`网格精度放宽为 ${b.deflectionScale} 倍（节省内存）`);
+    } else parts.push(`最多显示约 ${Math.round(b.displayTriangles / 1e4)} 万个三角面，超出时自动简化`);
     return parts.join('；');
   }
 
@@ -385,11 +393,15 @@ class App {
   }
 
   private setModel(model: Model, facts: LoadFacts): void {
+    // the previous model's messages are out of date (the update offer, which has a button, stays)
+    if (this.el.toastAction.hidden) this.hideToast();
     this.disposeModel();
     this.model = model;
     this.viewer.scene.add(model.group);
     model.setDisplayMode(this.settings.displayMode);
     model.setColorByPart(this.settings.colorByPart);
+    // the file's own up axis (FBX, glTF, COLLADA) wins over the one chosen for files that do not state it
+    this.viewer.setUpAxis(model.upAxis ?? this.settings.upAxis);
     const box = model.boxOf(model.tree, false);
     this.viewer.setBounds(box);
     this.viewer.fit(box, this.viewer.viewDirection('iso'), false);
@@ -407,7 +419,10 @@ class App {
     this.syncControls();
     this.viewer.requestRender();
     if (this.sheet.pane === 'more') this.sheet.close();
-    if (!this.settings.upAxisChosen) {
+    const simplified = model.stats.simplified;
+    if (simplified) {
+      this.showToast(`已打开，用时 ${fmtSeconds(facts.totalMs)}。模型面数太多，已简化显示（详见「信息」）。`, 'info', 6000);
+    } else if (!this.settings.upAxisChosen && !model.upAxis) {
       this.showToast(`已打开，用时 ${fmtSeconds(facts.totalMs)}。模型躺着或倒着时，可在「视图」里改朝上的轴。`, 'info', 6000);
     }
   }
@@ -456,13 +471,18 @@ class App {
         : `${verb}…`;
       p = this.downloadShare * this.downloadFraction;
     } else {
-      p = STAGE_PROGRESS[this.loadStage];
-      if (this.loadStage === 'parse') {
-        const perMB = PARSE_MS_PER_MB * (this.device.mobile ? 3 : 1);
+      const starts = STAGE_START[this.loadFamily];
+      const order = Object.keys(starts) as LoadStage[];
+      const at = order.indexOf(this.loadStage);
+      p = starts[this.loadStage] ?? 0;
+      const end = at >= 0 && at + 1 < order.length ? starts[order[at + 1]]! : 1;
+      let f = this.stageFraction;
+      if (f === null && this.loadStage === 'parse') {
+        const perMB = PARSE_MS_PER_MB[this.loadFamily] * (this.device.mobile ? 3 : 1);
         const estimate = 1500 + (this.loadSize / 1e6) * perMB;
-        const f = this.stageFraction ?? Math.min(0.95, (performance.now() - this.stageStart) / estimate);
-        p += (STAGE_PROGRESS.edges - p) * f;
+        f = Math.min(0.95, (performance.now() - this.stageStart) / estimate);
       }
+      p += (end - p) * (f ?? 0);
       p = this.downloadShare + (1 - this.downloadShare) * p;
     }
     this.el.progressBar.style.width = `${(p * 100).toFixed(1)}%`;
@@ -553,7 +573,7 @@ class App {
     set('projection', this.viewer.projection === 'orthographic');
     set('color-by-part', this.settings.colorByPart);
     set('xray', !!this.model?.xray);
-    this.el.upAxis.value = this.settings.upAxis;
+    this.el.upAxis.value = this.viewer.upAxis;
     this.el.displayMode.value = this.settings.displayMode;
     // plain meshes have no boundary edges
     this.el.displayMode.disabled = !!this.model && !this.model.hasEdges;

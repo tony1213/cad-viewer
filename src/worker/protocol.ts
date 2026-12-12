@@ -4,9 +4,10 @@ import type { MeshData as StepMeshData } from '../core/step/types';
 
 /**
  * read: the file into the worker's memory; init: loading the parsing engine; structure: the STEP product structure;
- * parse: reading and triangulating; edges: converting meshes and building the tree.
+ * parse: reading and triangulating; edges: converting meshes and building the tree (STEP);
+ * geometry: converting FBX geometry; simplify: memory-saving mode; lod: interaction proxies.
  */
-export type Stage = 'read' | 'init' | 'structure' | 'parse' | 'edges';
+export type Stage = 'read' | 'init' | 'structure' | 'parse' | 'edges' | 'geometry' | 'simplify' | 'lod';
 
 /** Progress inside a stage (only reported where it is known, e.g. part-by-part reading). */
 export interface StageInfo {

@@ -26,6 +26,19 @@ export interface Budget {
   meshWorkers: number;
   /** multiplies OpenCascade's linear deflection (1 = desktop quality). The angular deflection never changes. */
   deflectionScale: number;
+  /**
+   * Memory-saving mode (FBX and plain meshes): files with more triangles than this are simplified in the import
+   * worker, so the full meshes never reach the main thread or the GPU.
+   */
+  displayTriangles: number;
+  /** models with this many triangles or more get interaction proxies, drawn while the view moves */
+  proxyAbove: number;
+  /** triangles of all proxies together */
+  proxyTriangles: number;
+  /** the simplifier's final pass holds a whole mesh at once (~110 bytes per triangle): skipped above this size */
+  simplifyPassTriangles: number;
+  /** workers simplifying slabs of 1.5 million triangles side by side (~200 MB each) */
+  simplifyWorkers: number;
 }
 
 const MB = 1024 * 1024;
@@ -36,14 +49,36 @@ export const assumedMemoryGB = (d: DeviceInfo) => d.memoryGB ?? (d.mobile ? 4 : 
 export function budgetFor(device: DeviceInfo, fileSize: number): Budget {
   const mem = assumedMemoryGB(device);
   if (!device.mobile) {
-    // step_viewer's desktop values
+    // step_viewer's desktop values; fbx_viewer's proxies (it shows 11.7 million triangles at full detail)
     const helpers = Math.min(4, Math.max(1, device.cores - 1), Math.max(1, Math.floor(mem / 2)));
-    return { splitAbove: 30 * MB, wholeMax: 60 * MB, meshWorkers: helpers, deflectionScale: 1 };
+    return {
+      splitAbove: 30 * MB,
+      wholeMax: 60 * MB,
+      meshWorkers: helpers,
+      deflectionScale: 1,
+      displayTriangles: 30_000_000,
+      proxyAbove: 2_000_000,
+      proxyTriangles: 600_000,
+      simplifyPassTriangles: Infinity,
+      simplifyWorkers: helpers,
+    };
   }
   // A whole-file read needs about 35 MB of OpenCascade heap per MB of STEP: on a phone, split early.
   const meshWorkers = mem >= 12 && device.cores >= 6 ? 2 : 1;
   const deflectionScale = fileSize > 200 * MB ? 3 : fileSize > 60 * MB ? 2 : 1;
-  return { splitAbove: 10 * MB, wholeMax: 20 * MB, meshWorkers, deflectionScale };
+  // A shown triangle costs about 60 bytes (arrays plus their GPU copies): 0.6 million per GB of memory
+  const displayTriangles = Math.round(Math.min(8, Math.max(1.5, 0.6 * mem)) * 1e6);
+  return {
+    splitAbove: 10 * MB,
+    wholeMax: 20 * MB,
+    meshWorkers,
+    deflectionScale,
+    displayTriangles,
+    proxyAbove: 1_000_000,
+    proxyTriangles: 300_000,
+    simplifyPassTriangles: mem <= 4 ? 2_000_000 : mem <= 8 ? 4_000_000 : 6_000_000,
+    simplifyWorkers: device.cores < 6 ? 1 : mem >= 12 ? 3 : mem >= 6 ? 2 : 1,
+  };
 }
 
 /**

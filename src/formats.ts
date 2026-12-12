@@ -46,7 +46,7 @@ const EXTENSIONS: Record<string, FormatKind> = {
 };
 
 /** Importers this build has. The others are recognised, and refused with a clear message. */
-export const AVAILABLE: ReadonlySet<Family> = new Set<Family>(['occt']);
+export const AVAILABLE: ReadonlySet<Family> = new Set<Family>(['occt', 'fbx', 'mesh']);
 
 export const formatInfo = (kind: FormatKind) => INFO[kind];
 
@@ -61,8 +61,11 @@ const ascii = (bytes: Uint8Array, n = 1024) => {
   return s;
 };
 
-/** Recognise a file by its first bytes (for names without a usable extension). Null when unknown. */
-export function sniffFormat(head: Uint8Array): FormatKind | null {
+/**
+ * Recognise a file by its first bytes (for names without a usable extension). `size`, when known, recognises binary
+ * STL, whose header is free text: its size follows from the triangle count it states. Null when unknown.
+ */
+export function sniffFormat(head: Uint8Array, size?: number): FormatKind | null {
   const s = ascii(head);
   if (s.includes('ISO-10303-21')) return 'step';
   if (/^.{72}S\s*0*1\s*$/m.test(s)) return 'iges';
@@ -72,14 +75,22 @@ export function sniffFormat(head: Uint8Array): FormatKind | null {
   if (/^ply\r?\n/.test(s)) return 'ply';
   if (/<COLLADA[\s>]/.test(s)) return 'dae';
   if (/<robot[\s>]/.test(s)) return 'urdf';
+  if (/^\s*solid\b[^\n]*\n\s*(facet|endsolid)\b/.test(s)) return 'stl';
+  if (size !== undefined && head.length >= 84) {
+    const count = new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(80, true);
+    if (count > 0 && 84 + 50 * count === size) return 'stl';
+  }
+  if (/^\s*"asset"\s*:/m.test(s) && /^\s*\{/.test(s)) return 'gltf';
+  // OBJ: comments, then statements such as "v 1 2 3", "mtllib x.mtl", "o name"
+  if (/^(?:\s*#[^\n]*\n|\s*\n)*\s*(?:v|vn|vt|o|g|mtllib|usemtl|s|f) [^\n]*\n/.test(s)) return 'obj';
   return null;
 }
 
 /** The format of a file, from its extension or (failing that) its first bytes; throws a Chinese message when unknown. */
-export function detectFormat(name: string, head: Uint8Array): FormatKind {
+export function detectFormat(name: string, head: Uint8Array, size?: number): FormatKind {
   const byExt = EXTENSIONS[extensionOf(name)];
   if (byExt) return byExt;
-  const sniffed = sniffFormat(head);
+  const sniffed = sniffFormat(head, size);
   if (sniffed) return sniffed;
   throw new Error(`无法识别「${name}」的格式。支持 ${supportedLabel()} 文件。`);
 }
