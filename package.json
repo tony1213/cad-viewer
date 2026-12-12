@@ -12,11 +12,15 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json"
   },
   "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
     "occt-import-js": "0.0.23",
     "three": "^0.187.0",
     "three-mesh-bvh": "^0.9.18"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
     "@types/node": "^24.19.2",
     "@types/three": "^0.187.0",
     "typescript": "^7.0.2",

@@ -1,0 +1,13 @@
+{
+  "appId": "io.github.tony1213.cadviewer",
+  "appName": "模型查看器",
+  "webDir": "dist",
+  "android": {
+    "minWebViewVersion": 100,
+    "webContentsDebuggingEnabled": true
+  },
+  "server": {
+    "androidScheme": "https",
+    "errorPath": "webview-error.html"
+  }
+}

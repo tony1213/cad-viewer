@@ -3,7 +3,8 @@ import { budgetFor, memoryWarning, type Budget, type DeviceInfo } from './core/b
 import type { FormatKind } from './core/scene';
 import { assertAvailable, detectFormat, supportedLabel } from './formats';
 import { CancelledError, ModelLoader } from './loader';
-import { browserDevice, keepScreenOn } from './platform/device';
+import { browserDevice, isNativeApp, keepScreenOn } from './platform/device';
+import type { IncomingFile } from './platform/native';
 import { registerServiceWorker } from './pwa';
 import { downloadModel, fileNameOf, pageAddress, resolveModelUrl, type DownloadProgress } from './remote';
 import { loadSettings, saveSettings } from './settings';
@@ -17,10 +18,12 @@ import { buildBVHInBackground, pick } from './viewer/picking';
 import { Viewer, type UpAxis, type ViewName } from './viewer/viewer';
 import type { Stage, StageInfo } from './worker/protocol';
 
-type LoadStage = Stage | 'download' | 'build';
+type LoadStage = Stage | 'download' | 'receive' | 'build';
+type Native = typeof import('./platform/native');
 
 const STAGE_TEXT: Record<LoadStage, string> = {
   download: '正在下载…',
+  receive: '正在接收文件…',
   read: '正在读取文件…',
   init: '正在加载解析引擎…',
   structure: '正在读取装配结构…',
@@ -32,6 +35,7 @@ const STAGE_TEXT: Record<LoadStage, string> = {
 /** Rough progress per stage; the long parse stage advances with time against a size-based estimate. */
 const STAGE_PROGRESS: Record<LoadStage, number> = {
   download: 0.01,
+  receive: 0.01,
   read: 0.02,
   init: 0.04,
   structure: 0.07,
@@ -41,8 +45,9 @@ const STAGE_PROGRESS: Record<LoadStage, number> = {
 };
 /** desktop parse speed; phones are slower, see parseMsPerMB */
 const PARSE_MS_PER_MB = 650;
-/** share of the progress bar given to downloading a model opened from a link */
-const DOWNLOAD_SHARE = 0.3;
+/** share of the progress bar given to downloading a model opened from a link, or receiving one from another app */
+const TRANSFER_SHARE = { download: 0.3, receive: 0.15 } as const;
+type Transfer = keyof typeof TRANSFER_SHARE;
 
 const TAB_TITLES: Record<string, string> = { parts: '零件', view: '视图', info: '信息', more: '更多' };
 
@@ -58,7 +63,16 @@ const HELP_HTML = `<ul class="help-list">
 
 class App {
   private readonly settings = loadSettings();
-  private readonly device: DeviceInfo = browserDevice();
+  private device: DeviceInfo = browserDevice();
+  /** keeps the screen on during a load; the Android app replaces it */
+  private keepAwake: () => Promise<() => void> = keepScreenOn;
+  /** platform/native.ts, inside the Android app */
+  private native: Native | null = null;
+  /**
+   * The load number of the last file received from another app (Android); stale once it differs from loadSeq
+   * (cancelled or replaced), so that late events of that copy are ignored. Null: none, or already opened.
+   */
+  private receiving: number | null = null;
   private readonly viewer: Viewer;
   private readonly loader = new ModelLoader();
   private readonly sheet = new Sheet();
@@ -79,7 +93,7 @@ class App {
   private loadSeq = 0;
   private loadStart = 0;
   private download: AbortController | null = null;
-  /** progress of downloading a model opened from a link (null for local files) */
+  /** progress of downloading a model opened from a link, or of receiving one from another app (null otherwise) */
   private downloaded: DownloadProgress | null = null;
   private downloadFraction = 0;
   private downloadShare = 0;
@@ -113,7 +127,7 @@ class App {
   constructor() {
     document.querySelectorAll<HTMLElement>('[data-icon]').forEach((b) => b.insertAdjacentHTML('afterbegin', ICONS[b.dataset.icon as keyof typeof ICONS] ?? ''));
     $('#supported-formats').textContent = supportedLabel();
-    $('#about').innerHTML = `版本 ${esc(__APP_VERSION__)} · 模型在本机解析，不会上传。<br>本机：${esc(this.deviceText())}`;
+    this.refreshAbout();
 
     this.viewer = new Viewer(this.el.viewport);
     this.viewer.setUpAxis(this.settings.upAxis);
@@ -145,7 +159,12 @@ class App {
     this.bindBack();
     this.syncControls();
     registerServiceWorker((update) => this.showToast('有新版本可用。', 'info', 0, { label: '更新', run: update }));
+    if (isNativeApp()) void this.initNative();
     this.openFromAddress();
+  }
+
+  private refreshAbout(): void {
+    $('#about').innerHTML = `版本 ${esc(__APP_VERSION__)} · 模型在本机解析，不会上传。<br>本机：${esc(this.deviceText())}`;
   }
 
   private deviceText(): string {
@@ -170,7 +189,7 @@ class App {
     }
     const budget = budgetFor(this.device, file.size);
     if (!(await this.confirmMemory(kind, file.size, budget))) return;
-    const seq = this.beginLoad(file.name, file.size, false);
+    const seq = this.beginLoad(file.name, file.size, null);
     try {
       if (await this.parse(seq, file.name, kind, file, file.size, budget)) this.setAddressModel(null);
     } catch (e) {
@@ -200,7 +219,7 @@ class App {
     } catch {
       kind = 'step'; // decided again from the bytes once they are here
     }
-    const seq = this.beginLoad(name, 0, true);
+    const seq = this.beginLoad(name, 0, 'download');
     const download = new AbortController();
     this.download = download;
     try {
@@ -232,7 +251,7 @@ class App {
     // ?split=1 / ?split=0 forces / forbids reading STEP files part by part (default: by the budget)
     const splitParam = new URLSearchParams(location.search).get('split');
     const split = splitParam === '1' ? true : splitParam === '0' ? false : undefined;
-    const release = await keepScreenOn();
+    const release = await this.keepAwake();
     this.releaseScreen = release;
     try {
       const result = await this.loader.load(kind, source, budget, (stage, info) => this.setStage(stage, info), split);
@@ -259,19 +278,21 @@ class App {
   }
 
   /** Starts a load (cancelling the one still running) and shows the loading card. */
-  private beginLoad(name: string, size: number, remote: boolean): number {
+  private beginLoad(name: string, size: number, transfer: Transfer | null): number {
     this.abortLoad();
     this.loadStart = performance.now();
-    this.downloadShare = remote ? DOWNLOAD_SHARE : 0;
-    this.downloaded = remote ? { loaded: 0, total: null } : null;
+    this.downloadShare = transfer ? TRANSFER_SHARE[transfer] : 0;
+    this.downloaded = transfer ? { loaded: 0, total: size || null } : null;
     this.downloadFraction = 0;
     this.showLoading(name, size);
-    this.setStage(remote ? 'download' : 'read');
+    this.setStage(transfer ?? 'read');
     return this.loadSeq;
   }
 
   /** 取消, or a newer load: stops the download / parse in progress, whose promises then go stale. */
   private abortLoad(): void {
+    // a file still being copied from another app: stop the copy too (its late events are then stale)
+    if (this.receiving !== null && this.receiving === this.loadSeq) void this.native?.cancelIncoming();
     this.loadSeq++;
     this.download?.abort();
     this.download = null;
@@ -286,6 +307,75 @@ class App {
     this.download = null;
     this.hideLoading();
     if (!(e instanceof CancelledError)) this.showError(e);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Android app: files from other apps, real memory size, back button
+  // ---------------------------------------------------------------------------
+
+  private async initNative(): Promise<void> {
+    const native = await import('./platform/native');
+    this.native = native;
+    this.keepAwake = native.keepAwake;
+    native.onBackButton(() => this.handleBack());
+    this.device = await native.nativeDevice(this.device);
+    this.refreshAbout();
+    await native.listenIncoming({
+      start: (names, size) => {
+        // the native side has already dropped an older copy itself: cancelling it from here would stop this one
+        this.receiving = null;
+        this.receiving = this.beginLoad(names[0] ?? '文件', size ?? 0, 'receive');
+      },
+      progress: (loaded, total) => {
+        if (this.receiving === this.loadSeq) this.downloaded = { loaded, total };
+      },
+      files: (files) => void this.openIncoming(files),
+      error: (message) => {
+        // a copy we cancelled, or one replaced by a newer file, has nothing to report
+        if (this.receiving !== null && this.receiving !== this.loadSeq) return;
+        this.receiving = null;
+        this.hideLoading();
+        this.showError(new Error(message));
+      },
+    });
+  }
+
+  /** A file copied from another app: opened like a picked one. */
+  private async openIncoming(files: IncomingFile[]): Promise<void> {
+    const seq = this.receiving;
+    if (!this.native || (seq !== null && seq !== this.loadSeq)) return;
+    this.receiving = null;
+    try {
+      this.setStage('read');
+      const file = await this.native.readIncoming(files[0]);
+      if (seq !== null && seq !== this.loadSeq) return;
+      this.hideLoading();
+      if (files.length > 1) this.showToast(`一次只能打开一个文件，已打开「${files[0].name}」。`, 'info', 5000);
+      await this.openFile(file);
+    } catch (e) {
+      this.failLoad(this.loadSeq, e);
+    }
+  }
+
+  /** The Android back button closes the top layer, then the selection. False: nothing left (the app goes to the background). */
+  private handleBack(): boolean {
+    if (this.layerPushed) {
+      history.back(); // popstate closes the dialog or the sheet
+      return true;
+    }
+    if (this.dialog.isOpen) {
+      this.dialog.dismiss();
+      return true;
+    }
+    if (this.sheet.pane) {
+      this.sheet.close();
+      return true;
+    }
+    if (this.model?.selected) {
+      this.select(null, 'view');
+      return true;
+    }
+    return false;
   }
 
   /** Keeps ?model= in the address bar in step with the model shown, so the address can be shared or reloaded. */
@@ -358,11 +448,12 @@ class App {
   private updateProgress(): void {
     let p: number;
     const d = this.downloaded;
-    if (this.loadStage === 'download' && d) {
+    if ((this.loadStage === 'download' || this.loadStage === 'receive') && d) {
       if (d.total) this.downloadFraction = Math.max(this.downloadFraction, Math.min(1, d.loaded / d.total));
+      const verb = this.loadStage === 'download' ? '正在下载' : '正在接收文件';
       this.el.loadingStage.textContent = d.loaded
-        ? `正在下载：${fmtSize(d.loaded)}${d.total ? ` / ${fmtSize(d.total)}（${Math.round((100 * d.loaded) / d.total)}%）` : ''}`
-        : '正在下载…';
+        ? `${verb}：${fmtSize(d.loaded)}${d.total ? ` / ${fmtSize(d.total)}（${Math.round((100 * d.loaded) / d.total)}%）` : ''}`
+        : `${verb}…`;
       p = this.downloadShare * this.downloadFraction;
     } else {
       p = STAGE_PROGRESS[this.loadStage];

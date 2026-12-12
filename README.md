@@ -9,7 +9,10 @@
 ## 在手机上使用
 
 - **网页版**：用手机 Chrome 打开网址（部署后填写），点「打开文件」选模型。访问过一次后，没有网络也能打开；在 Chrome 菜单里选「添加到主屏幕」，就像 App 一样使用。
-- **安卓 App（计划中）**：安装后，在微信、QQ 或文件管理器里点模型文件，选「用其他应用打开」→「模型查看器」即可。
+- **安卓 App**：安装后，在微信、QQ 或文件管理器里点模型文件，选「用其他应用打开」→「模型查看器」即可；也可以用「分享」发给它。文件先复制到 App 自己的缓存里再解析，同样不会上传。
+  - 安装包由 GitHub Actions 构建（发布地址待定）。第一次安装时，手机会提示「允许安装未知应用」。
+  - 按返回键依次关闭对话框、面板、选择；最后一下返回桌面，模型仍保留在 App 里，回来时不用重新加载。
+  - 打开大文件时屏幕保持常亮。系统浏览器组件（Android System WebView）太旧时，App 会提示先更新它。
 
 操作方式：
 
@@ -58,15 +61,19 @@ npm run build      # 类型检查 + 构建到 dist/
 
 在真机上调试：USB 连接手机后运行 `adb reverse tcp:5300 tcp:5300`，手机 Chrome 打开 `http://localhost:5300/`。在电脑上模拟手机的内存预算：地址加 `?mobile=1&mem=4`。
 
+安卓 App：`npm run build && npx cap sync android` 把网页复制进 `android/`；安装包在 GitHub Actions 里构建（`.github/workflows/android.yml`，本机不需要装 JDK 和 Android SDK）。App 里的网页可以在电脑 Chrome 的 `chrome://inspect` 里调试。
+
 主要目录：
 - `src/core`：纯逻辑，可在 Node 中测试：内存预算（`budget.ts`）、统一的场景格式（`scene.ts`）、STEP 解析（`step/`，来自 STEP 查看器）。
 - `src/worker`：在 Web Worker 中运行 OpenCascade。
 - `src/viewer`：three.js 场景、触控旋转、拾取。
 - `src/ui`：底部面板、零件树、信息面板、对话框。
 - `src/formats.ts`：按扩展名和文件头识别格式。
+- `src/platform`：设备信息；`native.ts` 是安卓 App 里接收文件、返回键等功能（原生部分在 `android/app/src/main/java/…/IncomingFilePlugin.java`）。
 
 依赖的开源库：
 - [occt-import-js](https://github.com/kovacsv/occt-import-js)（LGPL-2.1，OpenCascade）
 - [three.js](https://threejs.org)
 - [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh)
 - [vite-plugin-pwa](https://github.com/vite-pwa/vite-plugin-pwa)
+- [Capacitor](https://capacitorjs.com)（安卓 App 外壳）

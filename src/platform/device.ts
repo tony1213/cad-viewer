@@ -6,6 +6,10 @@ type Nav = Navigator & {
   wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void> }> };
 };
 
+/** Running inside the Android app (Capacitor injects window.Capacitor before the page's scripts run). */
+export const isNativeApp = (): boolean =>
+  !!(window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.();
+
 /**
  * What the browser tells about this device. `?mobile=1|0` and `?mem=<GB>` override it, to try phone budgets
  * on a desktop. The Android app replaces memoryGB with the real value (see platform/native.ts).

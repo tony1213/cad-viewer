@@ -4,8 +4,7 @@
  * Not registered inside the Android app (its files are local anyway) or on the dev server.
  */
 import { registerSW } from 'virtual:pwa-register';
-
-const isNativeApp = () => !!(window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.();
+import { isNativeApp } from './platform/device';
 
 /** `onUpdate` gets a function that activates the new version and reloads. */
 export function registerServiceWorker(onUpdate: (update: () => void) => void): void {

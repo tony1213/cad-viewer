@@ -342,6 +342,7 @@ svg {
   grid-area: sheet;
   display: flex;
   flex-direction: column;
+  height: 44vh;
   height: 44dvh;
   min-height: 0;
   background: var(--panel);
@@ -351,6 +352,7 @@ svg {
 }
 
 .sheet[data-size='full'] {
+  height: 78vh;
   height: 78dvh;
 }
 
@@ -715,6 +717,7 @@ dd {
 
 .dialog {
   width: min(440px, 100%);
+  max-height: 90vh;
   max-height: 90dvh;
   overflow: auto;
   padding: 20px;
